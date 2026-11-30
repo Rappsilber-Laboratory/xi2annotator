@@ -74,6 +74,13 @@ def annotate_request(json_request):
                         "More than 1 crosslinker in config without defined crosslinkerID!")
             crosslinker = config.crosslinker[crosslinker_idx]
 
+        # A request whose link sites are all -1 (or null) says the peptides are not linked: a
+        # linear peptide or a noncovalent pair, which get no crosslinker mass even if the config
+        # has a crosslinker. Without link sites, the config decides, as before.
+        link_sites = [ls.get('linkSite') for ls in json_request.get('LinkSite') or []]
+        explicitly_unlinked = (len(link_sites) > 0
+                               and all(ls is None or ls == -1 for ls in link_sites))
+
         # create peptide database and set up Context
         ctx = MockContext(config)
         # xi2 style annotation
@@ -268,7 +275,7 @@ def annotate_request(json_request):
 
         # theoretical calculated precursor m/z and error
         peptides_mass = ctx.peptide_db.peptide_mass(np.arange(n_peptides)).sum()
-        if is_crosslinked:
+        if is_crosslinked and not explicitly_unlinked:
             cl_mass = crosslinker.mass
             peptides_mass += cl_mass
         calc_mz = (peptides_mass / precursor['charge']) + const.PROTON_MASS
