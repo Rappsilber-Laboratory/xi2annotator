@@ -84,9 +84,9 @@ def annotate_request(json_request):
 
             ctx.setup_peptide_db_xi2annotator(base_seqs, mod_ids, mod_pos)
 
-            # get the peptide indices of input peptides in the peptide db
-            peps_db = ctx.peptide_db.unmodified_sequences[ctx.peptide_db.peptides['sequence_index']]
-            pep_idx = [np.where(peps_db == p)[0][0] for p in base_seqs]
+            # get the peptide indices of input peptides in the peptide db, by base sequence and
+            # modifications: two input peptides can share a base sequence but not modifications
+            pep_idx = xi2_peptide_indices(ctx, base_seqs, mod_ids, mod_pos)
         # xi1 style annotation
         else:
             peptides = []
@@ -343,6 +343,34 @@ def annotate_request(json_request):
         if debug_value.lower() != "false" and debug_value != "0":
             return {'error': str(e), "stacktrace": traceback.format_exc()}, 400
         raise e
+
+
+def xi2_peptide_indices(ctx, base_seqs, mod_ids, mod_pos):
+    """
+    Indices in the peptide db (set up by setup_peptide_db_xi2annotator) of the input peptides.
+
+    The db is sorted, so the input order is lost, and peptides are matched by base sequence and
+    modifications (encoded as setup_peptide_db_xi2annotator does: 0 unmodified, else config index
+    + 1; slot 0 n-terminal, 1 c-terminal, position + 1 for residues).
+    """
+    peps_db = ctx.peptide_db.unmodified_sequences[ctx.peptide_db.peptides['sequence_index']]
+    mods_db = ctx.modified_peptides['modifications']
+    indices = []
+    for base_seq, ids, positions in zip(base_seqs, mod_ids, mod_pos):
+        mods = np.zeros(mods_db.shape[1], mods_db.dtype)
+        for mod_id, position in zip(ids, positions):
+            if position == 0:
+                mods[0] = mod_id + 1
+            elif position == 32767:
+                mods[1] = mod_id + 1
+            else:
+                mods[position + 1] = mod_id + 1
+        matches = np.where((peps_db == base_seq) & np.all(mods_db == mods, axis=1))[0]
+        if len(matches) == 0:
+            raise ValueError(f"peptide {base_seq.decode('ascii')} with modifications "
+                             f"{list(ids)} at {list(positions)} not found in the peptide database")
+        indices.append(matches[0])
+    return indices
 
 
 def create_config_from_json_format(annotation_json):
