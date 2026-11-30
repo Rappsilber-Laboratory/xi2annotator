@@ -2903,3 +2903,42 @@ def test_same_sequence_different_modifications_xi2_format(client, mods1, mods2):
     res_without = client.post(url, json=_same_sequence_request(([], []), ([], [])))
     unmodified_mz = expected_mz - 15.99491463 / 3
     assert abs(res_without.json['annotation']['calculatedMZ'] - unmodified_mz) < 1e-3
+
+
+def _kmr_request(peptides, link_sites):
+    """xi2 request (BS3 in the config) for the given KMR peptides and link sites."""
+    current_dir = os.path.dirname(__file__)
+    json_file = os.path.join(current_dir, '../fixtures', 'annotation_requests',
+                             'xi2_format_AKT-KMR_1-0_z3_BS3.json')
+    with open(json_file) as f:
+        request = json.load(f)
+    request['Peptides'] = [
+        {'base_sequence': p, 'modification_ids': [], 'modification_positions': []}
+        for p in peptides]
+    if link_sites is None:
+        del request['LinkSite']
+    else:
+        request['LinkSite'] = [{'id': 0, 'peptideId': i, 'linkSite': s}
+                               for i, s in enumerate(link_sites)]
+    return request
+
+
+KMR_MASS = 128.09496 + 131.04049 + 156.10111 + 18.010565
+BS3_MASS = 138.06808
+
+
+@pytest.mark.parametrize('peptides, link_sites, linker_mass', [
+    (['KMR'], [-1], 0),                # linear (as xiVIEW sends xi2 linears)
+    (['KMR'], [None], 0),              # linear (null link site)
+    (['KMR', 'KMR'], [-1, -1], 0),     # noncovalent pair
+    (['KMR'], [0], BS3_MASS),          # looplink (xiVIEW sends its first link site)
+    (['KMR', 'KMR'], [0, 0], BS3_MASS),  # crosslinked pair
+    (['KMR'], None, BS3_MASS),         # no link sites: the config decides, as before
+])
+def test_crosslinker_mass_only_for_linked_peptides(client, peptides, link_sites, linker_mass):
+    """The precursor gets the crosslinker mass unless the link sites say it's unlinked."""
+    url = url_for('xi2annotator.annotate')
+    res = client.post(url, json=_kmr_request(peptides, link_sites))
+    assert res._status_code == 200
+    expected_mz = (len(peptides) * KMR_MASS + linker_mass) / 3 + 1.00727646688
+    assert abs(res.json['annotation']['calculatedMZ'] - expected_mz) < 1e-3
