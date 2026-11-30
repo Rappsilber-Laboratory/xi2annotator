@@ -2857,3 +2857,49 @@ def test_annotate_with_composition_modification(client):
     # verify that calling annotate_request directly gives the same result as via Flask
     direct_resp = annotate_request(copy.deepcopy(request))
     recursive_eq(res.json, direct_resp, abs_tol=1e-8, rel_tol=1e-6)
+
+
+def _same_sequence_request(mods1, mods2):
+    """xi2 request for KMR-KMR (BS3), each peptide with the given (ids, positions) Mox mods."""
+    current_dir = os.path.dirname(__file__)
+    json_file = os.path.join(current_dir, '../fixtures', 'annotation_requests',
+                             'xi2_format_AKT-KMR_1-0_z3_BS3.json')
+    with open(json_file) as f:
+        request = json.load(f)
+    request['Peptides'] = [
+        {'base_sequence': 'KMR', 'modification_ids': mods1[0], 'modification_positions': mods1[1]},
+        {'base_sequence': 'KMR', 'modification_ids': mods2[0], 'modification_positions': mods2[1]},
+    ]
+    request['LinkSite'] = [{'id': 0, 'peptideId': 0, 'linkSite': 0},
+                           {'id': 0, 'peptideId': 1, 'linkSite': 0}]
+    request['annotation']['config']['modification'] = {'modifications': [
+        {'specificity': ['M'], 'name': 'ox', 'mass': 15.99491463, 'type': 'variable'}]}
+    return request
+
+
+@pytest.mark.parametrize('mods1, mods2', [
+    (([], []), ([0], [2])),   # second peptide oxidised
+    (([0], [2]), ([], [])),   # first peptide oxidised
+])
+def test_same_sequence_different_modifications_xi2_format(client, mods1, mods2):
+    """
+    Two peptides with the same base sequence but different modifications must each be annotated
+    as itself: the precursor mass includes the modification once, and only the modified peptide's
+    fragments carry it.
+    """
+    url = url_for('xi2annotator.annotate')
+    request = _same_sequence_request(mods1, mods2)
+    # y2 (MR, no crosslinker: linked at K) of the unmodified and of the oxidised peptide, z=1
+    request['peaks'] = [{'mz': 306.1595, 'intensity': 100.0}, {'mz': 322.1544, 'intensity': 100.0}]
+    res = client.post(url, json=request)
+    assert res._status_code == 200
+    oxidised = 0 if mods1[0] else 1
+    fragments = sorted((f['name'], f['peptideId'], f['sequence']) for f in res.json['fragments'])
+    assert fragments == sorted([('y2', oxidised, 'MoxR'), ('y2', 1 - oxidised, 'MR')])
+    kmr = 128.09496 + 131.04049 + 156.10111 + 18.010565
+    expected_mz = (2 * kmr + 15.99491463 + 138.06808) / 3 + 1.00727646688
+    assert abs(res.json['annotation']['calculatedMZ'] - expected_mz) < 1e-3
+
+    res_without = client.post(url, json=_same_sequence_request(([], []), ([], [])))
+    unmodified_mz = expected_mz - 15.99491463 / 3
+    assert abs(res_without.json['annotation']['calculatedMZ'] - unmodified_mz) < 1e-3
