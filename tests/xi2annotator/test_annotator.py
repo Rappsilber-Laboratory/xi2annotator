@@ -2931,6 +2931,7 @@ BS3_MASS = 138.06808
     (['KMR'], [-1], 0),                # linear (as xiVIEW sends xi2 linears)
     (['KMR'], [None], 0),              # linear (null link site)
     (['KMR', 'KMR'], [-1, -1], 0),     # noncovalent pair
+    (['KMR', 'KMR'], [None, None], 0),  # noncovalent pair (null link sites)
     (['KMR'], [0], BS3_MASS),          # looplink (xiVIEW sends its first link site)
     (['KMR', 'KMR'], [0, 0], BS3_MASS),  # crosslinked pair
     (['KMR'], None, BS3_MASS),         # no link sites: the config decides, as before

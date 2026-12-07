@@ -30,6 +30,11 @@ import re
 import os
 
 
+def _is_unlinked_site(link_site):
+    """True if a link site says its peptide isn't linked (-1, or null)."""
+    return link_site is None or link_site == -1
+
+
 def annotate_request(json_request):
     """
     Annotate the json request.
@@ -60,10 +65,10 @@ def annotate_request(json_request):
         return_mod_syntax = json_request['annotation'].get('returnModSyntax',
                                                            config.mod_peptide_syntax)
         # set crosslinker
-        is_crosslinked = False
+        has_crosslinker = False
         crosslinker = None
         if len(config.crosslinker) > 0:
-            is_crosslinked = True
+            has_crosslinker = True
             try:
                 crosslinker_idx = json_request['annotation']['crosslinkerID']
             except KeyError:
@@ -74,12 +79,12 @@ def annotate_request(json_request):
                         "More than 1 crosslinker in config without defined crosslinkerID!")
             crosslinker = config.crosslinker[crosslinker_idx]
 
-        # A request whose link sites are all -1 (or null) says the peptides are not linked: a
-        # linear peptide or a noncovalent pair, which get no crosslinker mass even if the config
-        # has a crosslinker. Without link sites, the config decides, as before.
+        # The peptides are linked if the config has a crosslinker, unless the request's link
+        # sites are all -1 (or null): a linear peptide or a noncovalent pair, as xiVIEW sends
+        # them. Without link sites, the config decides.
         link_sites = [ls.get('linkSite') for ls in json_request.get('LinkSite') or []]
-        explicitly_unlinked = (len(link_sites) > 0
-                               and all(ls is None or ls == -1 for ls in link_sites))
+        is_linked = has_crosslinker and not (
+            len(link_sites) > 0 and all(_is_unlinked_site(ls) for ls in link_sites))
 
         # create peptide database and set up Context
         ctx = MockContext(config)
@@ -158,12 +163,12 @@ def annotate_request(json_request):
             link1_pos = json_request['LinkSite'][0]['linkSite']
             link2_pos = json_request['LinkSite'][1]['linkSite']
             # noncovalently associated peptides NAPs
-            if link1_pos == -1 and link2_pos == -1:
+            if _is_unlinked_site(link1_pos) and _is_unlinked_site(link2_pos):
                 fragments = fragment_noncovalent_peptide_pair(
                     pep_idx[0], pep_idx[1], ctx,
                     add_precursor=config.fragmentation.add_precursor)
             # Crosslinked peptide
-            elif is_crosslinked:
+            elif has_crosslinker:
                 fragments = fragment_crosslinked_peptide_pair(
                     pep_idx[0], pep_idx[1], link1_pos, link2_pos,
                     crosslinker, ctx,
@@ -275,7 +280,7 @@ def annotate_request(json_request):
 
         # theoretical calculated precursor m/z and error
         peptides_mass = ctx.peptide_db.peptide_mass(np.arange(n_peptides)).sum()
-        if is_crosslinked and not explicitly_unlinked:
+        if is_linked:
             cl_mass = crosslinker.mass
             peptides_mass += cl_mass
         calc_mz = (peptides_mass / precursor['charge']) + const.PROTON_MASS
@@ -289,7 +294,7 @@ def annotate_request(json_request):
             }
 
         # write out crosslinker modMass for xispec
-        if is_crosslinked:
+        if has_crosslinker:
             try:
                 xi2_stubs = config.crosslinker[crosslinker_idx].cleavage_stubs
                 stubs = []
